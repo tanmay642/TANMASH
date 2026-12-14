@@ -1,0 +1,11 @@
+module.exports=(db,fail)=>{
+ db.exec(`CREATE TABLE IF NOT EXISTS service_requests(id INTEGER PRIMARY KEY,shop TEXT,table_no INTEGER,kind TEXT,created INTEGER,done INTEGER DEFAULT 0); CREATE TABLE IF NOT EXISTS table_receipts(id INTEGER PRIMARY KEY,shop TEXT,table_no INTEGER,total INTEGER,created INTEGER,method TEXT);`);
+ return (p,m,id,b,s,afterSettle)=>{
+ const valid=n=>Number.isInteger(n)&&n>0&&n<=s.tables;
+ if(p==='service'&&m==='GET')return db.prepare('SELECT * FROM service_requests WHERE shop=? AND done=0 ORDER BY id').all(id);
+ if(p==='service'&&m==='POST'){db.prepare('UPDATE service_requests SET done=1 WHERE shop=? AND id=?').run(id,b.id);return {ok:true}}
+ if(p==='request'&&m==='POST'){if(!s.published||s.type!=='menu'||!valid(b.table)||!['Waiter','Water','Bill'].includes(b.kind))fail('Invalid request');const old=db.prepare('SELECT id FROM service_requests WHERE shop=? AND table_no=? AND kind=? AND done=0').get(id,b.table,b.kind);if(old)return {ok:true};db.prepare('INSERT INTO service_requests(shop,table_no,kind,created) VALUES(?,?,?,?)').run(id,b.table,b.kind,Date.now());return {ok:true}}
+ if(p==='settle'&&m==='POST'){if(!valid(b.table)||!['Cash','Card','UPI'].includes(b.method))fail('Invalid settlement');const os=db.prepare("SELECT * FROM orders WHERE shop=? AND table_no=? AND status NOT IN ('Paid','Cancelled')").all(id,b.table);if(!os.length||os.some(o=>o.status!=='Served'))fail('All open orders must be served');const rate=Number(b.rate);if(!Number.isFinite(rate)||rate<0||rate>100)fail('Invalid tax');const now=Date.now();let total=0;db.exec('BEGIN');try{for(const o of os){const tax=Math.round(o.total*rate/100);total+=o.total+tax;db.prepare('INSERT INTO bills VALUES(?,?,?,?,?,?,?,?,?)').run(o.id,id,o.total,0,tax,o.total+tax,b.method,now,rate);db.prepare("UPDATE orders SET status='Paid' WHERE id=?").run(o.id)}const r=db.prepare('INSERT INTO table_receipts(shop,table_no,total,created,method) VALUES(?,?,?,?,?)').run(id,b.table,total,now,b.method);db.prepare('INSERT INTO table_state VALUES(?,?,?) ON CONFLICT(shop,number) DO UPDATE SET state=excluded.state').run(id,b.table,'Cleaning');if(afterSettle)afterSettle();db.exec('COMMIT');return {id:Number(r.lastInsertRowid),total,table:b.table,method:b.method,orders:os.map(o=>o.id)}}catch(e){db.exec('ROLLBACK');throw e}}
+ fail('Not found',404);
+ };
+};

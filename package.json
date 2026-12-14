@@ -1,0 +1,12 @@
+{
+  "name": "qr-menu-pro",
+  "version": "8.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js && node test-v4.js && node test-v5.js && node test-v7.js && node test-v8.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

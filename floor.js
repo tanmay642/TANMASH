@@ -1,0 +1,11 @@
+module.exports=(db,fail)=>{
+ db.exec(`CREATE TABLE IF NOT EXISTS floor_meta(shop TEXT, number INTEGER, name TEXT, floor TEXT, seats INTEGER, shape TEXT, waiter TEXT, x INTEGER, y INTEGER, PRIMARY KEY(shop,number));`);
+ return (p,m,id,b,s)=>{
+ const valid=n=>Number.isInteger(n)&&n>=1&&n<=s.tables;
+ const open=()=>db.prepare("SELECT id,table_no,total,status FROM orders WHERE shop=? AND status NOT IN ('Paid','Cancelled')").all(id);
+ if(p==='floor'&&m==='GET'){const rows=db.prepare('SELECT * FROM floor_meta WHERE shop=?').all(id),os=open();return Array.from({length:s.tables},(_,i)=>{const number=i+1,orders=os.filter(o=>o.table_no===number);return {number,name:'Table '+number,floor:'Ground Floor',seats:4,shape:'rectangle',waiter:'',x:(i%4)*150,y:Math.floor(i/4)*110,...rows.find(r=>r.number===number),state:orders.length?'Occupied':db.prepare('SELECT state FROM table_state WHERE shop=? AND number=?').get(id,number)?.state||'Available',orders,running:orders.reduce((n,o)=>n+o.total,0)}})}
+ if(p==='floor'&&m==='POST'){if(!valid(b.number)||!String(b.name||'').trim()||!String(b.floor||'').trim()||!Number.isInteger(b.seats)||b.seats<1||b.seats>30||!['rectangle','round','square'].includes(b.shape)||![b.x,b.y].every(v=>Number.isInteger(v)&&v>=0&&v<=20000))fail('Invalid table details');db.prepare('INSERT INTO floor_meta VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(shop,number) DO UPDATE SET name=excluded.name,floor=excluded.floor,seats=excluded.seats,shape=excluded.shape,waiter=excluded.waiter,x=excluded.x,y=excluded.y').run(id,b.number,String(b.name).trim().slice(0,60),String(b.floor).trim().slice(0,60),b.seats,b.shape,String(b.waiter||'').slice(0,60),b.x,b.y);return {ok:true}}
+ if(p==='transfer'&&m==='POST'){if(!valid(b.from)||!valid(b.to)||b.from===b.to)fail('Invalid tables');const os=open();if(!os.some(o=>o.table_no===b.from))fail('No open orders');if(os.some(o=>o.table_no===b.to)&&b.merge!==true)fail('Destination occupied; select merge');db.exec('BEGIN');try{const r=db.prepare("UPDATE orders SET table_no=? WHERE shop=? AND table_no=? AND status NOT IN ('Paid','Cancelled')").run(b.to,id,b.from);db.prepare('DELETE FROM table_state WHERE shop=? AND number IN (?,?)').run(id,b.from,b.to);db.exec('COMMIT');return {moved:r.changes}}catch(e){db.exec('ROLLBACK');throw e}}
+ fail('Not found',404);
+ };
+};
